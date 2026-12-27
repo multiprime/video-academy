@@ -64,3 +64,15 @@ Cette livraison est le code source exécutable. Elle n'est pas encore publiée s
 - Le panel administrateur permet de générer un brouillon avec Derti, de l'examiner puis de le publier, ainsi que de créer/désactiver des codes Premium à nombre d'utilisations limité.
 - Pour activer la génération par un modèle IA, configure `OPENAI_API_KEY` dans les variables d'environnement Render et, facultativement, `OPENAI_MODEL`. La clé reste côté serveur. Sans clé, le générateur pédagogique intégré produit un parcours modèle et l'indique comme tel.
 - Les cours créés par Derti restent privés (brouillons) jusqu'à leur publication.
+
+
+## Configurer Derti avec Groq (offre gratuite limitée)
+
+1. Crée une clé dans la console Groq : https://console.groq.com/keys.
+2. Dans Render > ton service > Environment, ajoute `GROQ_API_KEY` avec la clé.
+3. Ajoute `GROQ_MODEL` avec `openai/gpt-oss-120b` (modèle par défaut recommandé actuellement).
+4. Redéploie le service.
+
+La clé est utilisée uniquement par `server.js` et n'est jamais envoyée au navigateur. Les limites et conditions de l'offre gratuite dépendent de Groq.
+
+Sans clé, Derti ne peut pas appeler le modèle Groq : le serveur renvoie une erreur explicite plutôt que de prétendre qu'une génération IA a eu lieu.

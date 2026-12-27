@@ -229,8 +229,35 @@ function makeCourseDraft(a){
 app.post("/api/admin/derti/generate",requireAuth,requireAdmin,async(req,res)=>{
  const a=req.body||{};if(!String(a.topic||"").trim())return res.status(400).json({error:"Indique le sujet du cours."});
  let course=makeCourseDraft(a),generatedBy="Derti — générateur pédagogique";
- // Si une clé serveur est configurée, Derti peut enrichir le plan avec le modèle IA. Sans clé, le générateur structuré reste disponible.
- if(process.env.OPENAI_API_KEY){try{const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{Authorization:`Bearer ${process.env.OPENAI_API_KEY}`,"Content-Type":"application/json"},body:JSON.stringify({model:process.env.OPENAI_MODEL||"gpt-4o-mini",temperature:0.6,response_format:{type:"json_object"},messages:[{role:"system",content:"Tu es Derti, concepteur pédagogique. Réponds uniquement en JSON avec title,category,description,level,duration,lesson_text,content. content contient intro et steps, chaque step a title,mission,explanation,tool,target,action,hint. Fais un cours progressif, pratique, adapté au niveau indiqué, sans inventer des fonctions propres à un logiciel si aucun logiciel n'est indiqué. Les missions doivent être réalisables dans un atelier de simulation pédagogique."},{role:"user",content:JSON.stringify(a)}]})});if(!r.ok)throw new Error("API IA indisponible");const j=await r.json(),raw=JSON.parse(j.choices[0].message.content);course={...course,...raw,premium:!!a.premium,published:false,video_url:course.video_url,content:raw.content||course.content};generatedBy="Derti IA";}catch(e){console.error("Derti IA:",e.message);}}
+
+ // Groq est appelé uniquement côté serveur : la clé API n'est jamais envoyée au navigateur.
+ if(process.env.GROQ_API_KEY){
+  try{
+   const response=await fetch("https://api.groq.com/openai/v1/chat/completions",{
+    method:"POST",
+    headers:{Authorization:`Bearer ${process.env.GROQ_API_KEY}`,"Content-Type":"application/json"},
+    body:JSON.stringify({
+     model:process.env.GROQ_MODEL||"openai/gpt-oss-120b",
+     temperature:0.5,
+     response_format:{type:"json_object"},
+     messages:[
+      {role:"system",content:"Tu es Derti, concepteur pédagogique expert en apprentissage par la pratique. Réponds uniquement en JSON valide avec title,category,description,level,duration,lesson_text,content. content doit contenir intro et steps (6 à 10 étapes). Chaque step doit contenir title, mission, explanation, tool, target, action, hint. tool doit être l'une des valeurs interface, media, timeline, effects, export. Les actions doivent être concrètes, progressives et réalisables dans un simulateur de montage pédagogique avec ces outils. Adapte les missions au sujet, aux objectifs, au public et au niveau. Ne prétends pas contrôler un vrai logiciel externe. Le cours reste un brouillon non publié."},
+      {role:"user",content:JSON.stringify(a)}
+     ]
+    })
+   });
+   const result=await response.json();
+   if(!response.ok) throw new Error(result.error?.message||"Groq a refusé la requête. Vérifie la clé et les limites de ton compte.");
+   const raw=JSON.parse(result.choices?.[0]?.message?.content||"{}");
+   if(!raw.content||!Array.isArray(raw.content.steps)||raw.content.steps.length<1) throw new Error("Derti n'a pas renvoyé un parcours de missions valide. Réessaie.");
+   course={...course,...raw,premium:!!a.premium,published:false,video_url:course.video_url,content:raw.content};
+   generatedBy="Derti IA · Groq";
+  }catch(e){
+   console.error("Derti/Groq:",e.message);
+   return res.status(502).json({error:`Derti n'a pas pu générer le cours avec Groq : ${e.message}`});
+  }
+ }
+
  const c=course.content||{};if(!Array.isArray(c.steps)||!c.steps.length)course.content=makeCourseDraft(a).content;
  const info=db.prepare(`INSERT INTO courses(title,category,description,level,duration,premium,video_url,lesson_text,content_json,published) VALUES(?,?,?,?,?,?,?,?,?,0)`).run(String(course.title).slice(0,120),String(course.category||"Montage").slice(0,40),String(course.description||"").slice(0,500),String(course.level||"Débutant").slice(0,40),String(course.duration||"35 min").slice(0,30),course.premium?1:0,String(course.video_url||"").slice(0,500),String(course.lesson_text||"").slice(0,10000),JSON.stringify(course.content));
  res.status(201).json({id:info.lastInsertRowid,course,generatedBy});
