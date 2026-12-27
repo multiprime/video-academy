@@ -12,6 +12,8 @@ const fs = require("fs");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3000);
+// Render est derrière un proxy HTTPS : nécessaire pour les cookies de session sécurisés.
+app.set("trust proxy", 1);
 const BASE_URL = (process.env.BASE_URL || `http://localhost:${PORT}`).replace(/\/$/, "");
 const dataDir = path.join(__dirname, "data");
 fs.mkdirSync(dataDir, { recursive: true });
@@ -55,12 +57,17 @@ if (!count) {
  ["Construire une chaîne cohérente","YouTube","Travaille ton identité visuelle, tes miniatures et tes idées de vidéos.","Intermédiaire","35 min",1,"1. Définir un thème éditorial.\\n2. Créer une identité visuelle.\\n3. Concevoir une miniature claire.\\n4. Planifier des idées de vidéos."]
  ].forEach(c => insert.run(...c));
 }
-if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
- const email = process.env.ADMIN_EMAIL.trim().toLowerCase();
- const existing = db.prepare("SELECT id FROM users WHERE email=?").get(email);
+const ADMIN_EMAIL = String(process.env.ADMIN_EMAIL || "paulgatefait37@gmail.com").trim().toLowerCase();
+// Le compte correspondant devient administrateur dès sa création ou sa prochaine connexion.
+// Le mot de passe reste celui choisi lors de l'inscription : aucune porte dérobée n'est créée.
+function promoteConfiguredAdmin(email) {
+ if (email === ADMIN_EMAIL) db.prepare("UPDATE users SET role='admin', premium=1 WHERE email=?").run(email);
+}
+if (process.env.ADMIN_PASSWORD) {
+ const existing = db.prepare("SELECT id FROM users WHERE email=?").get(ADMIN_EMAIL);
  if (!existing) {
    const hash = bcrypt.hashSync(process.env.ADMIN_PASSWORD, 12);
-   db.prepare("INSERT INTO users(email,password_hash,role,premium) VALUES(?,?, 'admin',1)").run(email, hash);
+   db.prepare("INSERT INTO users(email,password_hash,role,premium) VALUES(?,?, 'admin',1)").run(ADMIN_EMAIL, hash);
  }
 }
 
@@ -112,15 +119,30 @@ app.post("/api/register",authLimiter,async(req,res)=>{
  try {
   const hash=await bcrypt.hash(password,12);
   const info=db.prepare("INSERT INTO users(email,password_hash) VALUES(?,?)").run(email,hash);
-  req.session.userId=info.lastInsertRowid;
-  res.status(201).json({user:safeUser(current(req))});
+  req.session.regenerate(err => {
+   if (err) return res.status(500).json({error:"Impossible de démarrer la session. Réessaie."});
+   req.session.userId=info.lastInsertRowid;
+   promoteConfiguredAdmin(email);
+   req.session.save(saveErr => {
+    if (saveErr) return res.status(500).json({error:"La session n'a pas pu être enregistrée. Réessaie."});
+    res.status(201).json({user:safeUser(current(req))});
+   });
+  });
  } catch(e){ if(String(e.code).includes("CONSTRAINT")) return res.status(409).json({error:"Cette adresse e-mail possède déjà un compte."}); throw e; }
 });
 app.post("/api/login",authLimiter,async(req,res)=>{
  const email=String(req.body.email||"").trim().toLowerCase(), password=String(req.body.password||"");
  const u=db.prepare("SELECT * FROM users WHERE email=?").get(email);
  if(!u || !(await bcrypt.compare(password,u.password_hash))) return res.status(401).json({error:"E-mail ou mot de passe incorrect."});
- req.session.userId=u.id; res.json({user:safeUser(u)});
+ promoteConfiguredAdmin(email);
+ req.session.regenerate(err => {
+  if (err) return res.status(500).json({error:"Impossible de démarrer la session. Réessaie."});
+  req.session.userId=u.id;
+  req.session.save(saveErr => {
+   if (saveErr) return res.status(500).json({error:"La session n'a pas pu être enregistrée. Réessaie."});
+   res.json({user:safeUser(current(req))});
+  });
+ });
 });
 app.post("/api/logout",(req,res)=>req.session.destroy(()=>res.json({ok:true})));
 app.get("/api/courses",(req,res)=>{
