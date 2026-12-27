@@ -55,3 +55,12 @@ Les cours de départ contiennent des plans et exercices, pas des vidéos pédago
 - Ajouter des protections complémentaires selon le trafic (CSRF, e-mail vérifié, réinitialisation de mot de passe, journalisation, sauvegardes, anti-abus).
 
 Cette livraison est le code source exécutable. Elle n'est pas encore publiée sur Internet et les paiements ne sont pas activés tant que les clés Stripe ne sont pas configurées.
+
+
+## Nouveautés : ateliers guidés et Derti
+
+- Les cours peuvent contenir un parcours structuré de missions, explications, indices et actions guidées.
+- L'atelier de cours affiche une interface de montage simulée pour s'entraîner étape par étape. Cette version est un simulateur pédagogique : elle ne remplace pas encore un logiciel de montage réel et ne produit pas de fichier vidéo final. Les vidéos YouTube/Vimeo fournies peuvent être intégrées comme démonstrations.
+- Le panel administrateur permet de générer un brouillon avec Derti, de l'examiner puis de le publier, ainsi que de créer/désactiver des codes Premium à nombre d'utilisations limité.
+- Pour activer la génération par un modèle IA, configure `OPENAI_API_KEY` dans les variables d'environnement Render et, facultativement, `OPENAI_MODEL`. La clé reste côté serveur. Sans clé, le générateur pédagogique intégré produit un parcours modèle et l'indique comme tel.
+- Les cours créés par Derti restent privés (brouillons) jusqu'à leur publication.

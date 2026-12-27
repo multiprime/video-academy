@@ -30,8 +30,10 @@ CREATE TABLE IF NOT EXISTS courses (
  description TEXT NOT NULL, level TEXT NOT NULL DEFAULT 'Débutant',
  duration TEXT NOT NULL DEFAULT '20 min', premium INTEGER NOT NULL DEFAULT 0,
  video_url TEXT NOT NULL DEFAULT '', lesson_text TEXT NOT NULL DEFAULT '',
+ content_json TEXT NOT NULL DEFAULT '', published INTEGER NOT NULL DEFAULT 1,
  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS premium_codes (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT UNIQUE NOT NULL, label TEXT NOT NULL DEFAULT '', max_uses INTEGER NOT NULL DEFAULT 1, uses INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS progress (
  user_id INTEGER NOT NULL, course_id INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0,
  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(user_id, course_id),
@@ -44,6 +46,10 @@ CREATE TABLE IF NOT EXISTS payments (
  FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
 );
 `);
+// Migrations sans perte pour les bases déjà créées.
+const courseCols = db.prepare("PRAGMA table_info(courses)").all().map(x=>x.name);
+if (!courseCols.includes('content_json')) db.exec("ALTER TABLE courses ADD COLUMN content_json TEXT NOT NULL DEFAULT ''");
+if (!courseCols.includes('published')) db.exec("ALTER TABLE courses ADD COLUMN published INTEGER NOT NULL DEFAULT 1");
 const count = db.prepare("SELECT COUNT(*) AS n FROM courses").get().n;
 if (!count) {
  const insert = db.prepare(`INSERT INTO courses
@@ -151,11 +157,11 @@ app.get("/api/courses",(req,res)=>{
  CASE WHEN c.premium=0 OR ?=1 THEN c.lesson_text ELSE '' END AS lesson_text,
  CASE WHEN c.premium=0 OR ?=1 THEN c.video_url ELSE '' END AS video_url,
  COALESCE(p.completed,0) AS completed
- FROM courses c LEFT JOIN progress p ON p.course_id=c.id AND p.user_id=? ORDER BY c.id`).all(u&&u.premium?1:0,u&&u.premium?1:0,u?u.id:0);
+ FROM courses c LEFT JOIN progress p ON p.course_id=c.id AND p.user_id=? WHERE c.published=1 ORDER BY c.id`).all(u&&u.premium?1:0,u&&u.premium?1:0,u?u.id:0);
  res.json({courses:rows});
 });
 app.get("/api/courses/:id",(req,res)=>{
- const c=db.prepare("SELECT * FROM courses WHERE id=?").get(Number(req.params.id));
+ const c=db.prepare("SELECT * FROM courses WHERE id=? AND published=1").get(Number(req.params.id));
  if(!c) return res.sendStatus(404);
  if(!canView(req,c)) return res.status(403).json({error:"Ce cours est réservé aux membres Premium.",premiumRequired:true});
  const u=current(req), p=u&&db.prepare("SELECT completed FROM progress WHERE user_id=? AND course_id=?").get(u.id,c.id);
@@ -170,12 +176,18 @@ app.post("/api/courses/:id/complete",requireAuth,(req,res)=>{
  res.json({ok:true});
 });
 app.post("/api/premium/redeem",requireAuth,authLimiter,(req,res)=>{
- const provided=String(req.body.code||""), expected=String(process.env.PREMIUM_CODE||"");
- if(!expected || expected==="CHANGE-ME-TO-A-LONG-RANDOM-CODE") return res.status(503).json({error:"Le code Premium n'est pas encore configuré par l'administrateur."});
- const a=Buffer.from(provided), b=Buffer.from(expected);
- if(a.length!==b.length || !require("crypto").timingSafeEqual(a,b)) return res.status(400).json({error:"Code Premium invalide."});
- db.prepare("UPDATE users SET premium=1 WHERE id=?").run(req.session.userId);
- res.json({ok:true,user:safeUser(current(req))});
+ const provided=String(req.body.code||"").trim().toUpperCase();
+ const row=db.prepare("SELECT * FROM premium_codes WHERE code=? AND active=1").get(provided);
+ if(row && row.uses < row.max_uses){
+  const changed=db.prepare("UPDATE premium_codes SET uses=uses+1 WHERE id=? AND active=1 AND uses<max_uses").run(row.id);
+  if(!changed.changes) return res.status(400).json({error:"Ce code a déjà atteint sa limite d'utilisation."});
+  db.prepare("UPDATE users SET premium=1 WHERE id=?").run(req.session.userId);
+  return res.json({ok:true,user:safeUser(current(req))});
+ }
+ // Compatibilité avec l'ancien code unique défini dans .env.
+ const expected=String(process.env.PREMIUM_CODE||"").trim().toUpperCase();
+ if(expected && expected!=="CHANGE-ME-TO-A-LONG-RANDOM-CODE" && provided===expected){db.prepare("UPDATE users SET premium=1 WHERE id=?").run(req.session.userId);return res.json({ok:true,user:safeUser(current(req))});}
+ return res.status(400).json({error:"Code Premium invalide, désactivé ou déjà utilisé."});
 });
 app.post("/api/billing/checkout",requireAuth,async(req,res)=>{
  if(!stripe || !process.env.STRIPE_PRICE_ID) return res.status(503).json({error:"Les paiements ne sont pas configurés. Tu peux utiliser le code Premium si l'administrateur en a activé un."});
@@ -190,20 +202,38 @@ app.post("/api/billing/checkout",requireAuth,async(req,res)=>{
 });
 app.get("/api/admin/courses",requireAuth,requireAdmin,(req,res)=>res.json({courses:db.prepare("SELECT * FROM courses ORDER BY id DESC").all()}));
 app.post("/api/admin/courses",requireAuth,requireAdmin,(req,res)=>{
- const c=req.body;
- if(!String(c.title||"").trim()||!String(c.description||"").trim()) return res.status(400).json({error:"Titre et description obligatoires."});
- const info=db.prepare(`INSERT INTO courses(title,category,description,level,duration,premium,video_url,lesson_text)
- VALUES(?,?,?,?,?,?,?,?)`).run(String(c.title).slice(0,120),String(c.category||"Montage").slice(0,40),String(c.description).slice(0,500),String(c.level||"Débutant").slice(0,40),String(c.duration||"20 min").slice(0,30),c.premium?1:0,String(c.video_url||"").slice(0,500),String(c.lesson_text||"").slice(0,10000));
+ const c=req.body;if(!String(c.title||"").trim()||!String(c.description||"").trim()) return res.status(400).json({error:"Titre et description obligatoires."});
+ const info=db.prepare(`INSERT INTO courses(title,category,description,level,duration,premium,video_url,lesson_text,content_json,published) VALUES(?,?,?,?,?,?,?,?,?,?)`).run(String(c.title).slice(0,120),String(c.category||"Montage").slice(0,40),String(c.description).slice(0,500),String(c.level||"Débutant").slice(0,40),String(c.duration||"20 min").slice(0,30),c.premium?1:0,String(c.video_url||"").slice(0,500),String(c.lesson_text||"").slice(0,10000),JSON.stringify(c.content||{}),c.published===false?0:1);
  res.status(201).json({id:info.lastInsertRowid});
 });
 app.put("/api/admin/courses/:id",requireAuth,requireAdmin,(req,res)=>{
- const c=req.body;
- db.prepare(`UPDATE courses SET title=?,category=?,description=?,level=?,duration=?,premium=?,video_url=?,lesson_text=? WHERE id=?`)
- .run(String(c.title||"").slice(0,120),String(c.category||"Montage").slice(0,40),String(c.description||"").slice(0,500),String(c.level||"Débutant").slice(0,40),String(c.duration||"20 min").slice(0,30),c.premium?1:0,String(c.video_url||"").slice(0,500),String(c.lesson_text||"").slice(0,10000),Number(req.params.id));
- res.json({ok:true});
+ const c=req.body;db.prepare(`UPDATE courses SET title=?,category=?,description=?,level=?,duration=?,premium=?,video_url=?,lesson_text=?,content_json=?,published=? WHERE id=?`)
+ .run(String(c.title||"").slice(0,120),String(c.category||"Montage").slice(0,40),String(c.description||"").slice(0,500),String(c.level||"Débutant").slice(0,40),String(c.duration||"20 min").slice(0,30),c.premium?1:0,String(c.video_url||"").slice(0,500),String(c.lesson_text||"").slice(0,10000),JSON.stringify(c.content||{}),c.published?1:0,Number(req.params.id));res.json({ok:true});
 });
-app.delete("/api/admin/courses/:id",requireAuth,requireAdmin,(req,res)=>{
- db.prepare("DELETE FROM courses WHERE id=?").run(Number(req.params.id)); res.json({ok:true});
+app.post("/api/admin/courses/:id/publish",requireAuth,requireAdmin,(req,res)=>{const r=db.prepare("UPDATE courses SET published=1 WHERE id=?").run(Number(req.params.id));if(!r.changes)return res.sendStatus(404);res.json({ok:true});});
+app.delete("/api/admin/courses/:id",requireAuth,requireAdmin,(req,res)=>{db.prepare("DELETE FROM courses WHERE id=?").run(Number(req.params.id));res.json({ok:true});});
+app.get("/api/admin/premium-codes",requireAuth,requireAdmin,(req,res)=>res.json({codes:db.prepare("SELECT * FROM premium_codes ORDER BY id DESC").all()}));
+app.post("/api/admin/premium-codes",requireAuth,requireAdmin,(req,res)=>{const crypto=require("crypto"),code=(String(req.body.code||"").trim().toUpperCase()||("VA-"+crypto.randomBytes(5).toString("hex").toUpperCase()));const max=Math.max(1,Math.min(10000,Number(req.body.max_uses)||1));try{const info=db.prepare("INSERT INTO premium_codes(code,label,max_uses) VALUES(?,?,?)").run(code,String(req.body.label||"").slice(0,100),max);res.status(201).json({id:info.lastInsertRowid,code});}catch(e){res.status(409).json({error:"Ce code existe déjà."});}});
+app.delete("/api/admin/premium-codes/:id",requireAuth,requireAdmin,(req,res)=>{db.prepare("UPDATE premium_codes SET active=0 WHERE id=?").run(Number(req.params.id));res.json({ok:true});});
+function makeCourseDraft(a){
+ const topic=String(a.topic||"Montage vidéo").slice(0,120),level=String(a.level||"Débutant"),audience=String(a.audience||"Débutants"),goals=String(a.goals||"Comprendre et pratiquer").slice(0,500),premium=!!a.premium;
+ const tasks=[
+  {title:"Découvrir l'espace de travail",mission:`Repère les zones utiles pour ${topic.toLowerCase()}.`,explanation:`Avant de commencer, identifie les panneaux et les commandes qui te serviront. Objectif : ${goals}.`,tool:"interface",target:"workspace",action:"Clique sur le panneau aperçu pour le sélectionner.",hint:"Observe les zones nommées : médias, aperçu et timeline."},
+  {title:"Préparer les éléments",mission:"Ajoute et organise les éléments de ton projet.",explanation:`Une bonne organisation facilite le travail. Pour le niveau ${level.toLowerCase()}, avance élément par élément.`,tool:"media",target:"media-bin",action:"Clique sur Importer un média dans l'atelier simulé.",hint:"Range les médias par type avant de les monter."},
+  {title:"Construire la séquence",mission:"Place les éléments dans le bon ordre sur la timeline.",explanation:"La timeline représente le déroulement de ton projet. Chaque bloc correspond à un élément que tu peux déplacer et ajuster.",tool:"timeline",target:"timeline-track",action:"Clique sur Ajouter un clip pour placer un élément sur la piste.",hint:"Commence par le plan qui ouvre ta vidéo."},
+  {title:"Améliorer le rendu",mission:"Ajoute une amélioration pertinente sans surcharger le résultat.",explanation:"Choisis une amélioration cohérente avec ton intention et ton public : "+audience+".",tool:"effects",target:"effects-panel",action:"Ouvre les outils d'amélioration puis applique un réglage de démonstration.",hint:"La lisibilité et la cohérence passent avant les effets."},
+  {title:"Vérifier et exporter",mission:"Fais une vérification finale et valide ton projet.",explanation:"Regarde le résultat du début à la fin, vérifie les détails et prépare une exportation adaptée à ton objectif.",tool:"export",target:"export-panel",action:"Clique sur Préparer l'export dans l'atelier.",hint:"Vérifie le format et le son avant l'export."}
+ ];
+ return {title:`${topic} : atelier guidé`,category:String(a.category||"Montage"),description:`Un parcours progressif pour ${goals.toLowerCase()}. Public : ${audience}.`,level,duration:"35 min",premium,video_url:String(a.video_url||""),published:false,lesson_text:tasks.map((t,i)=>`${i+1}. ${t.title} — ${t.mission}`).join("\n"),content:{version:1,kind:"guided-workshop",intro:`Bienvenue dans cet atelier consacré à ${topic}. Tu vas apprendre en pratiquant, mission après mission.`,audience,goals,steps:tasks}};
+}
+app.post("/api/admin/derti/generate",requireAuth,requireAdmin,async(req,res)=>{
+ const a=req.body||{};if(!String(a.topic||"").trim())return res.status(400).json({error:"Indique le sujet du cours."});
+ let course=makeCourseDraft(a),generatedBy="Derti — générateur pédagogique";
+ // Si une clé serveur est configurée, Derti peut enrichir le plan avec le modèle IA. Sans clé, le générateur structuré reste disponible.
+ if(process.env.OPENAI_API_KEY){try{const r=await fetch("https://api.openai.com/v1/chat/completions",{method:"POST",headers:{Authorization:`Bearer ${process.env.OPENAI_API_KEY}`,"Content-Type":"application/json"},body:JSON.stringify({model:process.env.OPENAI_MODEL||"gpt-4o-mini",temperature:0.6,response_format:{type:"json_object"},messages:[{role:"system",content:"Tu es Derti, concepteur pédagogique. Réponds uniquement en JSON avec title,category,description,level,duration,lesson_text,content. content contient intro et steps, chaque step a title,mission,explanation,tool,target,action,hint. Fais un cours progressif, pratique, adapté au niveau indiqué, sans inventer des fonctions propres à un logiciel si aucun logiciel n'est indiqué. Les missions doivent être réalisables dans un atelier de simulation pédagogique."},{role:"user",content:JSON.stringify(a)}]})});if(!r.ok)throw new Error("API IA indisponible");const j=await r.json(),raw=JSON.parse(j.choices[0].message.content);course={...course,...raw,premium:!!a.premium,published:false,video_url:course.video_url,content:raw.content||course.content};generatedBy="Derti IA";}catch(e){console.error("Derti IA:",e.message);}}
+ const c=course.content||{};if(!Array.isArray(c.steps)||!c.steps.length)course.content=makeCourseDraft(a).content;
+ const info=db.prepare(`INSERT INTO courses(title,category,description,level,duration,premium,video_url,lesson_text,content_json,published) VALUES(?,?,?,?,?,?,?,?,?,0)`).run(String(course.title).slice(0,120),String(course.category||"Montage").slice(0,40),String(course.description||"").slice(0,500),String(course.level||"Débutant").slice(0,40),String(course.duration||"35 min").slice(0,30),course.premium?1:0,String(course.video_url||"").slice(0,500),String(course.lesson_text||"").slice(0,10000),JSON.stringify(course.content));
+ res.status(201).json({id:info.lastInsertRowid,course,generatedBy});
 });
 app.use((err,req,res,next)=>{console.error(err);res.status(500).json({error:"Une erreur serveur est survenue."});});
 app.listen(PORT,()=>console.log(`Video Academy prêt sur ${BASE_URL}`));
