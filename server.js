@@ -152,6 +152,7 @@ app.post("/api/admin/derti/generate",requireAuth,requireAdmin,async(req,res)=>{
   try{
    const response=await fetch("https://api.groq.com/openai/v1/chat/completions",{
     method:"POST",
+    signal:AbortSignal.timeout(25000),
     headers:{Authorization:`Bearer ${process.env.GROQ_API_KEY}`,"Content-Type":"application/json"},
     body:JSON.stringify({
      model:process.env.GROQ_MODEL||"openai/gpt-oss-120b",
@@ -174,8 +175,10 @@ app.post("/api/admin/derti/generate",requireAuth,requireAdmin,async(req,res)=>{
    course={...course,...raw,premium:!!a.premium,published:false,video_url:course.video_url,content:raw.content};
    generatedBy="Derti IA · Groq";
   }catch(e){
-   console.error("Derti/Groq:",e.message);
-   return res.status(502).json({error:`Derti n'a pas pu générer le cours avec Groq : ${e.message}`});
+   // Groq peut être temporairement indisponible ou limité : garder Derti utilisable.
+   console.error("Derti/Groq indisponible, utilisation du générateur de secours:",e.message);
+   course=makeCourseDraft(a);
+   generatedBy="Derti — mode de secours (Groq indisponible)";
   }
  }
 
