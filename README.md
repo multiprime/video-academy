@@ -55,3 +55,13 @@ L'atelier s'ouvre en plein écran sur une page unique, sans flèches jaunes, ave
 Pour un déploiement durable, ajouter un disque persistant monté sur `/opt/render/project/src/data` ou migrer SQLite vers PostgreSQL. Sans stockage persistant, les comptes et la progression peuvent être perdus lors d'un redéploiement. Configurer HTTPS et ne jamais commiter les secrets.
 
 Avant lancement public, prévoir les mentions légales, conditions d'utilisation, politique de confidentialité et sauvegardes. Un adulte responsable doit gérer les contrats et paiements.
+
+
+## Règle d'accès aux cours Premium
+
+Les cours marqués Premium sont réservés aux comptes ayant un accès Premium actif :
+- abonnement Stripe actif ou en période d'essai (`active` / `trialing`) ;
+- code Premium valide activé sur le compte ;
+- compte administrateur.
+
+Les comptes gratuits peuvent voir la fiche du cours, mais ne reçoivent ni le contenu pédagogique ni l'URL vidéo. Le serveur vérifie aussi l'accès à chaque demande de cours et avant l'enregistrement de la progression : masquer le bouton dans le navigateur ne constitue pas la protection.

@@ -169,11 +169,13 @@ app.post("/api/login",authLimiter,async(req,res)=>{
 app.post("/api/logout",(req,res)=>req.session.destroy(()=>res.json({ok:true})));
 app.get("/api/courses",(req,res)=>{
  const u=current(req);
+ const premiumAccess=hasPremium(u);
  const rows=db.prepare(`SELECT c.id,c.title,c.category,c.description,c.level,c.duration,c.premium,
  CASE WHEN c.premium=0 OR ?=1 THEN c.lesson_text ELSE '' END AS lesson_text,
  CASE WHEN c.premium=0 OR ?=1 THEN c.video_url ELSE '' END AS video_url,
+ CASE WHEN c.premium=1 AND ?=0 THEN 1 ELSE 0 END AS locked,
  COALESCE(p.completed,0) AS completed
- FROM courses c LEFT JOIN progress p ON p.course_id=c.id AND p.user_id=? WHERE c.published=1 ORDER BY c.id`).all(hasPremium(u)?1:0,hasPremium(u)?1:0,u?u.id:0);
+ FROM courses c LEFT JOIN progress p ON p.course_id=c.id AND p.user_id=? WHERE c.published=1 ORDER BY c.id`).all(premiumAccess?1:0,premiumAccess?1:0,premiumAccess?1:0,u?u.id:0);
  res.json({courses:rows});
 });
 app.get("/api/courses/:id",(req,res)=>{
