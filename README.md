@@ -1,78 +1,57 @@
-# Video Academy — application complète (base de production)
+# Video Academy — projet Node.js
 
-## Fonctionnalités incluses
-- Inscription / connexion avec mots de passe hachés (bcrypt).
-- Sessions persistées en SQLite, cookies HttpOnly / SameSite.
-- Cours gratuits et Premium ; accès contrôlé côté serveur.
-- Déblocage Premium par code configuré côté serveur.
-- Abonnement Stripe Checkout facultatif, activation uniquement après webhook Stripe signé.
-- Progression élève enregistrée en base.
-- Rôle administrateur ; création et suppression de formations.
-- Ajout d'une URL YouTube/Vimeo par cours depuis l'administration.
-- Limitation des tentatives de connexion et en-têtes de sécurité.
+## Fonctionnalités
+- Comptes, connexion et sessions SQLite.
+- Cours gratuits et Premium avec contrôle d'accès côté serveur.
+- Codes Premium à usage limité, supprimables depuis l'administration.
+- Abonnement Stripe optionnel, accès Premium lié à l'état réel de l'abonnement transmis par webhook.
+- Panel administrateur et génération de brouillons avec Derti via Groq.
+- Ateliers en plein écran, sans flèches jaunes, avec missions et outils adaptés au cours.
+- Progression élève enregistrée.
 
-## Lancer en local
-Prérequis : Node.js 20 ou plus.
+## Installation
+Prérequis : Node.js 22.
 
 ```bash
 npm install
 cp .env.example .env
-```
-
-Modifie `.env` : mets une longue valeur aléatoire dans `SESSION_SECRET`, une adresse et un mot de passe administrateur robuste, et remplace `PREMIUM_CODE` par un code long et imprévisible.
-
-```bash
 npm start
 ```
-Ouvre http://localhost:3000.
 
-Le compte administrateur est créé au premier démarrage si `ADMIN_EMAIL` et `ADMIN_PASSWORD` sont définis. Ne partage jamais le mot de passe admin ni le code Premium dans le code public.
+Ouvre http://localhost:3000. Configure une longue valeur aléatoire pour `SESSION_SECRET`. Ne publie jamais `.env` et ne partage pas les secrets.
 
-## Activer le paiement Premium
-Les paiements sont optionnels et désactivés tant que Stripe n'est pas configuré. La création et la gestion du compte marchand, des tarifs et des clés de paiement doivent être faites par un adulte responsable, avec les autorisations et conditions applicables.
+## Derti avec Groq
+1. Crée une clé dans https://console.groq.com/keys.
+2. Ajoute dans Render > Environment :
+   - `GROQ_API_KEY` : la clé secrète.
+   - `GROQ_MODEL` : `openai/gpt-oss-120b`.
+3. Redéploie le service.
 
-1. Créer/configurer un produit d'abonnement dans Stripe et récupérer son Price ID.
-2. Renseigner `STRIPE_SECRET_KEY` et `STRIPE_PRICE_ID` dans les variables d'environnement du serveur.
-3. Déclarer le webhook Stripe `https://TON-DOMAINE/api/billing/webhook` pour l'événement `checkout.session.completed`.
-4. Renseigner `STRIPE_WEBHOOK_SECRET`.
-5. Tester en mode test avant toute activation réelle.
+La clé reste côté serveur. L'offre Groq gratuite est soumise à des limites qui peuvent changer. Derti génère les étapes et la liste des outils de simulation appropriés au cours. Si l'API est indisponible, la génération signale une erreur plutôt que de prétendre avoir utilisé l'IA.
 
-Le navigateur ne peut pas activer Premium à lui seul : le serveur vérifie la signature du webhook et l'état payé de la session.
+## Abonnements Premium
+Les paiements sont désactivés tant que Stripe n'est pas configuré. Le compte marchand, les tarifs, les clés et les contrats de paiement doivent être configurés et gérés par un adulte responsable.
+
+Dans Render, renseigner :
+- `STRIPE_SECRET_KEY`
+- `STRIPE_PRICE_ID`
+- `STRIPE_WEBHOOK_SECRET`
+- `BASE_URL`
+
+Configurer le webhook `https://TON-DOMAINE/api/billing/webhook` avec les événements :
+- `checkout.session.completed`
+- `customer.subscription.created`
+- `customer.subscription.updated`
+- `customer.subscription.deleted`
+
+Le serveur n'accorde l'accès par abonnement que si Stripe indique `active` ou `trialing`. Il retire cet accès lorsque l'abonnement devient annulé ou inactif. Les utilisateurs ayant obtenu Premium par code conservent cet accès indépendamment de l'abonnement.
+
+Tester d'abord en mode test. Le navigateur ne peut pas activer Premium lui-même.
+
+## Simulateur
+L'atelier s'ouvre en plein écran sur une page unique, sans flèches jaunes, avec navigation des missions, espace de pratique et panneau d'activité. Derti choisit les outils utiles au cours (médias, timeline, découpe, texte, audio, transitions, sous-titres, script, storyboard, miniature, export pédagogique, etc.). Les actions sont interactives et contrôlées avant validation. Il s'agit d'un simulateur pédagogique : il ne remplace pas un logiciel de montage professionnel et n'exporte pas encore de vraie vidéo.
 
 ## Déploiement
-Le fichier `render.yaml` décrit un service Node sur Render (région Frankfurt). Pour un déploiement durable, ajoute un disque persistant monté sur `/opt/render/project/src/data` ou remplace SQLite par un service PostgreSQL. Sans stockage persistant, les comptes et la progression peuvent être perdus lors d'un redéploiement. Les variables sensibles doivent être saisies dans le tableau de bord, jamais dans Git.
+Pour un déploiement durable, ajouter un disque persistant monté sur `/opt/render/project/src/data` ou migrer SQLite vers PostgreSQL. Sans stockage persistant, les comptes et la progression peuvent être perdus lors d'un redéploiement. Configurer HTTPS et ne jamais commiter les secrets.
 
-Un déploiement public nécessite un dépôt Git accessible par Render et la configuration des variables secrètes. Ne publie pas `.env`.
-
-## Contenu vidéo
-Les cours de départ contiennent des plans et exercices, pas des vidéos pédagogiques préenregistrées. L'administrateur peut ajouter des URL YouTube/Vimeo via le formulaire d'administration. Utilise uniquement des vidéos dont tu as les droits ou l'autorisation d'intégration.
-
-## Avant lancement public
-- Configurer domaine HTTPS, stockage persistant et sauvegardes.
-- Ajouter politique de confidentialité, conditions d'utilisation, mentions légales et politique de cookies adaptée.
-- Vérifier les règles applicables aux comptes et paiements, notamment si l'exploitant est mineur ; faire gérer les comptes de paiement et contrats par un parent/tuteur ou adulte responsable.
-- Tester inscription, connexion, code, verrouillage Premium, webhook, progression et administration.
-- Ajouter des protections complémentaires selon le trafic (CSRF, e-mail vérifié, réinitialisation de mot de passe, journalisation, sauvegardes, anti-abus).
-
-Cette livraison est le code source exécutable. Elle n'est pas encore publiée sur Internet et les paiements ne sont pas activés tant que les clés Stripe ne sont pas configurées.
-
-
-## Nouveautés : ateliers guidés et Derti
-
-- Les cours peuvent contenir un parcours structuré de missions, explications, indices et actions guidées.
-- L'atelier de cours affiche une interface de montage simulée pour s'entraîner étape par étape. Cette version est un simulateur pédagogique : elle ne remplace pas encore un logiciel de montage réel et ne produit pas de fichier vidéo final. Les vidéos YouTube/Vimeo fournies peuvent être intégrées comme démonstrations.
-- Le panel administrateur permet de générer un brouillon avec Derti, de l'examiner puis de le publier, ainsi que de créer/désactiver des codes Premium à nombre d'utilisations limité.
-- Pour activer la génération par un modèle IA, configure `OPENAI_API_KEY` dans les variables d'environnement Render et, facultativement, `OPENAI_MODEL`. La clé reste côté serveur. Sans clé, le générateur pédagogique intégré produit un parcours modèle et l'indique comme tel.
-- Les cours créés par Derti restent privés (brouillons) jusqu'à leur publication.
-
-
-## Configurer Derti avec Groq (offre gratuite limitée)
-
-1. Crée une clé dans la console Groq : https://console.groq.com/keys.
-2. Dans Render > ton service > Environment, ajoute `GROQ_API_KEY` avec la clé.
-3. Ajoute `GROQ_MODEL` avec `openai/gpt-oss-120b` (modèle par défaut recommandé actuellement).
-4. Redéploie le service.
-
-La clé est utilisée uniquement par `server.js` et n'est jamais envoyée au navigateur. Les limites et conditions de l'offre gratuite dépendent de Groq.
-
-Sans clé, Derti ne peut pas appeler le modèle Groq : le serveur renvoie une erreur explicite plutôt que de prétendre qu'une génération IA a eu lieu.
+Avant lancement public, prévoir les mentions légales, conditions d'utilisation, politique de confidentialité et sauvegardes. Un adulte responsable doit gérer les contrats et paiements.
