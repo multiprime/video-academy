@@ -1,7 +1,7 @@
 # Video Academy — projet Node.js
 
 ## Fonctionnalités
-- Comptes, connexion et sessions SQLite.
+- Comptes, connexion et sessions PostgreSQL (Supabase).
 - Cours gratuits et Premium avec contrôle d'accès côté serveur.
 - Codes Premium à usage limité, supprimables depuis l'administration.
 - Abonnement Stripe optionnel, accès Premium lié à l'état réel de l'abonnement transmis par webhook.
@@ -9,8 +9,13 @@
 - Ateliers en plein écran, sans flèches jaunes, avec missions et outils adaptés au cours.
 - Progression élève enregistrée.
 
+## Base de données Supabase (PostgreSQL)
+Le serveur utilise `DATABASE_URL` et `pg`. Au démarrage, il crée les tables `users`, `courses`, `premium_codes`, `progress`, `payments` ainsi que la table de sessions `user_sessions` (gérée par `connect-pg-simple`). Les cours de démonstration sont insérés uniquement si la table `courses` est vide. Aucune base SQLite ni fichier `data.json` n'est utilisé.
+
+Dans Render > Environment, ajoute `DATABASE_URL` avec l'URI PostgreSQL fournie par Supabase (ne la partage pas). Utilise le mode SSL recommandé par Supabase. Si Supabase fournit une URI de pooler, utilise les paramètres affichés dans son tableau de bord.
+
 ## Installation
-Prérequis : Node.js 22.
+Prérequis : Node.js 22. Une base Supabase PostgreSQL et sa variable `DATABASE_URL` sont nécessaires.
 
 ```bash
 npm install
@@ -52,7 +57,7 @@ Tester d'abord en mode test. Le navigateur ne peut pas activer Premium lui-même
 L'atelier s'ouvre en plein écran sur une page unique, sans flèches jaunes, avec navigation des missions, espace de pratique et panneau d'activité. Derti choisit les outils utiles au cours (médias, timeline, découpe, texte, audio, transitions, sous-titres, script, storyboard, miniature, export pédagogique, etc.). Les actions sont interactives et contrôlées avant validation. Il s'agit d'un simulateur pédagogique : il ne remplace pas un logiciel de montage professionnel et n'exporte pas encore de vraie vidéo.
 
 ## Déploiement
-Pour un déploiement durable, ajouter un disque persistant monté sur `/opt/render/project/src/data` ou migrer SQLite vers PostgreSQL. Sans stockage persistant, les comptes et la progression peuvent être perdus lors d'un redéploiement. Configurer HTTPS et ne jamais commiter les secrets.
+La base Supabase conserve les comptes, cours, codes Premium, progressions et sessions entre les redéploiements. Configure HTTPS et ne commite jamais les secrets.
 
 Avant lancement public, prévoir les mentions légales, conditions d'utilisation, politique de confidentialité et sauvegardes. Un adulte responsable doit gérer les contrats et paiements.
 
